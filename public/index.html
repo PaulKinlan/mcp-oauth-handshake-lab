@@ -39,23 +39,29 @@
       <p class="kicker">Track 9 · Agent Bridges &amp; Discovery · Cloudflare Worker + SQLite Durable Object</p>
       <h1 id="page-title">MCP OAuth 2.1 Handshake Lab</h1>
       <p class="lede">
-        <strong>Hypothesis:</strong> Combining RFC 9728 path-insertion discovery, RFC 8414 metadata, stateless DCR or HTTPS Client ID Metadata Documents (CIMD), WebCrypto PKCE <code>S256</code>, RFC 8707 <code>resource</code> binding, and SQLite refresh-token reuse revocation delivers zero-copy-paste MCP authentication with zero stored client-registration bloat—while exposing why unsigned DCR (<code>c_&lt;b64url&gt;</code>) permits consent-name spoofing.
+        Connecting an AI agent to remote <a href="https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization" target="_blank" rel="noopener noreferrer">Model Context Protocol (MCP)</a> tools should not require copying static API keys into config files. This lab runs the full <a href="https://oauth.net/2.1/" target="_blank" rel="noopener noreferrer">OAuth 2.1</a> + <a href="https://www.rfc-editor.org/rfc/rfc7636" target="_blank" rel="noopener noreferrer">PKCE (RFC 7636)</a> handshake live—covering <a href="https://www.rfc-editor.org/rfc/rfc9728" target="_blank" rel="noopener noreferrer">RFC 9728 Protected Resource Metadata</a>, <a href="https://www.rfc-editor.org/rfc/rfc8414" target="_blank" rel="noopener noreferrer">RFC 8414</a> discovery, Dynamic Client Registration (DCR) vs. Client ID Metadata Documents (CIMD), <a href="https://www.rfc-editor.org/rfc/rfc8707" target="_blank" rel="noopener noreferrer">RFC 8707</a> audience binding, and SQLite refresh-token family revocation.
       </p>
     </section>
 
-    <section class="why-callout" aria-label="Falsifiable signals and starting steps">
+    <section class="why-callout" aria-label="Why this matters, what it opens up, and how the tests work">
       <div class="why-callout-grid">
         <div class="why-callout-item">
-          <span class="why-label">Confirm signal</span>
-          <p>All 6 protocol steps execute against real Worker endpoints and the <code>OAuthLedger</code> SQLite Durable Object: single-use codes burn before PKCE checks, replaying a spent refresh token revokes the entire token family, and cross-resource tokens fail with <code>401</code>.</p>
+          <span class="why-label">Why this matters</span>
+          <p>
+            The MCP authorization flow chains six specifications together. Missing one check—such as failing to bind tokens to <code>/mcp/docs</code> vs. <code>/mcp/billing</code>, trusting unsigned DCR client names, or skipping refresh-token replay revocation—quietly turns into cross-server token replay or spoofed consent prompts.
+          </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">Boundary limit (Attack #5)</span>
-          <p>Stateless unsigned DCR (<code>c_&lt;b64url&gt;</code>) keeps zero client rows in SQLite, so any caller can craft a <code>client_id</code> offline claiming any <code>client_name</code>. Switching to HTTPS CIMD binds client identity and metadata to a verifiable origin URL.</p>
+          <span class="why-label">What this opens up</span>
+          <p>
+            Standard browser OAuth 2.1 + PKCE delegation for remote MCP tools: users approve scoped access to a specific server with one click, zero copied API keys, zero server-side client-registration bloat, and automatic token-family kill-switches if a refresh token is stolen.
+          </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">What to try first</span>
-          <p>Click <strong>Run Full 6-Step Handshake</strong> (or step manually), toggle between <strong>Unsigned DCR</strong> and <strong>Verified CIMD</strong>, then fire all <strong>5 Red-Team Attacks</strong> and inspect the live SQLite ledger.</p>
+          <span class="why-label">How the tests work</span>
+          <p>
+            Click <strong>Run Full 6-Step Handshake</strong> below (or step through 1–6), switch between <strong>Unsigned DCR</strong>, <strong>Signed DCR</strong>, and <strong>Verified CIMD</strong>, then fire all <strong>5 Red-Team Attacks</strong> and inspect the live HTTP wire trace and SQLite ledger.
+          </p>
         </div>
       </div>
     </section>
@@ -71,8 +77,8 @@
     <section class="panel runner-panel" aria-labelledby="runner-heading">
       <div class="panel-header">
         <div>
-          <h2 id="runner-heading">6-Step Interactive MCP OAuth 2.1 Runner</h2>
-          <p class="panel-sub">Execute every HTTP hop against real Worker endpoints and WebCrypto <code>S256</code> PKCE, or run all 6 steps in sequence.</p>
+          <h2 id="runner-heading">1. 6-Step Interactive MCP OAuth 2.1 Runner</h2>
+          <p class="panel-sub">Run every real OAuth 2.1 + WebCrypto <code>S256</code> PKCE hop against the Cloudflare Worker and SQLite ledger.</p>
         </div>
         <div class="btn-group">
           <button type="button" id="run-full-handshake-btn" class="primary-btn">Run Full 6-Step Handshake</button>
@@ -204,8 +210,8 @@
     <section id="red-team-attacks" class="attack-lab panel" aria-labelledby="attack-heading">
       <div class="panel-header">
         <div>
-          <h2 id="attack-heading">5 Executable Red-Team Attacks</h2>
-          <p class="panel-sub">Every button executes real HTTP requests against the Cloudflare Worker and <code>OAuthLedger</code> SQLite Durable Object. If no active token family exists yet, attacks bootstrap one first.</p>
+          <h2 id="attack-heading">2. 5 Live Red-Team Attacks</h2>
+          <p class="panel-sub">Trigger real OAuth replay, bad-PKCE, cross-resource, DNS-rebinding, and client-spoofing attacks against the Worker and SQLite ledger.</p>
         </div>
         <span id="attack-status-pill" class="pill pill-neutral">Ready</span>
       </div>
@@ -325,6 +331,36 @@
         </div>
       </article>
     </section>
+
+    <details class="glossary-panel">
+      <summary>Key terms &amp; further reading</summary>
+      <dl class="glossary-list">
+        <div class="glossary-item">
+          <dt><a href="https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization" target="_blank" rel="noopener noreferrer">MCP Authorization (2025-11-25) ↗</a></dt>
+          <dd>Model Context Protocol specification defining how HTTP MCP clients discover authorization servers, prove identity, and call scoped tools.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://www.rfc-editor.org/rfc/rfc9728" target="_blank" rel="noopener noreferrer">RFC 9728 Protected Resource Metadata ↗</a></dt>
+          <dd>Standard <code>/.well-known/oauth-protected-resource</code> document returned via <code>WWW-Authenticate</code> so clients find the right OAuth server per path.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://www.rfc-editor.org/rfc/rfc8414" target="_blank" rel="noopener noreferrer">RFC 8414 Authorization Server Metadata ↗</a></dt>
+          <dd>Discovery document listing authorize, token, and registration endpoints plus supported PKCE methods like <code>S256</code>.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://www.rfc-editor.org/rfc/rfc7636" target="_blank" rel="noopener noreferrer">OAuth 2.1 + PKCE (RFC 7636) ↗</a></dt>
+          <dd>Proof Key for Code Exchange using a SHA-256 challenge so an intercepted authorization code cannot be redeemed without the original verifier.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://www.rfc-editor.org/rfc/rfc8707" target="_blank" rel="noopener noreferrer">RFC 8707 Resource Indicators ↗</a></dt>
+          <dd>OAuth extension binding access tokens to one target audience URL so a <code>/mcp/docs</code> token is rejected on <code>/mcp/billing</code>.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://www.rfc-editor.org/rfc/rfc7591" target="_blank" rel="noopener noreferrer">DCR (RFC 7591) &amp; CIMD ↗</a></dt>
+          <dd>Dynamic Client Registration lets agents register on the fly, whereas Client ID Metadata Documents tie <code>client_id</code> directly to a verifiable HTTPS JSON document.</dd>
+        </div>
+      </dl>
+    </details>
 
     <figure class="diagram-card" aria-labelledby="arch-title">
       <div class="arch-head">

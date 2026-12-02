@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mcp-oauth-handshake-lab",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/styles.css",
+      "/app.js",
+      "/lib/*",
+      "/probe/*",
+      "/.well-known/*",
+      "/oauth/*",
+      "/cimd/*",
+      "/mcp",
+      "/mcp/*",
+      "/api/*"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "OAUTH_LEDGER",
+        "class_name": "OAuthLedger"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["OAuthLedger"]
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

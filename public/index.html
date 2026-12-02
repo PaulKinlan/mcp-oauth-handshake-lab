@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MCP OAuth 2.1 Handshake Lab — RFC 9728, CIMD, PKCE S256 &amp; Token Family Revocation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <nav class="breadcrumb" aria-label="Primary specifications and source">
+        <a href="https://aifoc.us/labs/" target="_blank" rel="noopener noreferrer">aifoc.us / Labs</a>
+        <span class="sep" aria-hidden="true">/</span>
+        <a href="https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization" target="_blank" rel="noopener noreferrer">MCP Auth 2025-11-25</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://www.rfc-editor.org/rfc/rfc9728" target="_blank" rel="noopener noreferrer">RFC 9728</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://www.rfc-editor.org/rfc/rfc8414" target="_blank" rel="noopener noreferrer">RFC 8414</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://www.rfc-editor.org/rfc/rfc8707" target="_blank" rel="noopener noreferrer">RFC 8707</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://github.com/PaulKinlan/mcp-oauth-handshake-lab" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <div class="status-pills" aria-live="polite">
+        <span id="ledger-status-pill" class="pill pill-warn">DO SQLite: Connecting…</span>
+        <span id="pkce-status-pill" class="pill pill-ok">PKCE: WebCrypto S256</span>
+        <span id="mode-status-pill" class="pill pill-neutral">Identity: Unsigned DCR</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container page-main">
+    <section class="hero" aria-labelledby="page-title">
+      <p class="kicker">Track 9 · Agent Bridges &amp; Discovery · Cloudflare Worker + SQLite Durable Object</p>
+      <h1 id="page-title">MCP OAuth 2.1 Handshake Lab</h1>
+      <p class="lede">
+        <strong>Hypothesis:</strong> Combining RFC 9728 path-insertion discovery, RFC 8414 metadata, stateless DCR or HTTPS Client ID Metadata Documents (CIMD), WebCrypto PKCE <code>S256</code>, RFC 8707 <code>resource</code> binding, and SQLite refresh-token reuse revocation delivers zero-copy-paste MCP authentication with zero stored client-registration bloat—while exposing why unsigned DCR (<code>c_&lt;b64url&gt;</code>) permits consent-name spoofing.
+      </p>
+    </section>
+
+    <section class="why-callout" aria-label="Falsifiable signals and starting steps">
+      <div class="why-callout-grid">
+        <div class="why-callout-item">
+          <span class="why-label">Confirm signal</span>
+          <p>All 6 protocol steps execute against real Worker endpoints and the <code>OAuthLedger</code> SQLite Durable Object: single-use codes burn before PKCE checks, replaying a spent refresh token revokes the entire token family, and cross-resource tokens fail with <code>401</code>.</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">Boundary limit (Attack #5)</span>
+          <p>Stateless unsigned DCR (<code>c_&lt;b64url&gt;</code>) keeps zero client rows in SQLite, so any caller can craft a <code>client_id</code> offline claiming any <code>client_name</code>. Switching to HTTPS CIMD binds client identity and metadata to a verifiable origin URL.</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">What to try first</span>
+          <p>Click <strong>Run Full 6-Step Handshake</strong> (or step manually), toggle between <strong>Unsigned DCR</strong> and <strong>Verified CIMD</strong>, then fire all <strong>5 Red-Team Attacks</strong> and inspect the live SQLite ledger.</p>
+        </div>
+      </div>
+    </section>
+
+    <nav class="lab-jump-bar" aria-label="Quick section navigation">
+      <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; 6-Step Handshake Runner</a>
+      <a class="jump-pill jump-pill-demo" href="#red-team-attacks">&#9889; 5 Red-Team Attacks</a>
+      <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; How This Is Set Up</a>
+    </nav>
+
+    <div id="live-demo" class="live-demo-anchor" tabindex="-1"></div>
+
+    <section class="panel runner-panel" aria-labelledby="runner-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="runner-heading">6-Step Interactive MCP OAuth 2.1 Runner</h2>
+          <p class="panel-sub">Execute every HTTP hop against real Worker endpoints and WebCrypto <code>S256</code> PKCE, or run all 6 steps in sequence.</p>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="run-full-handshake-btn" class="primary-btn">Run Full 6-Step Handshake</button>
+          <button type="button" id="rotate-refresh-btn" class="secondary-btn" disabled>Rotate Refresh Token</button>
+          <button type="button" id="reset-ledger-btn" class="secondary-btn">Reset DO Ledger</button>
+        </div>
+      </div>
+
+      <div class="control-strip">
+        <fieldset class="mode-fieldset">
+          <legend>Client Identity Mode</legend>
+          <div class="segmented-group" role="radiogroup" aria-label="Client identity mode">
+            <label class="seg-option">
+              <input type="radio" name="identity-mode" value="unsigned-dcr" checked>
+              <span>Unsigned DCR (<code>c_&lt;b64url&gt;</code>)</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="identity-mode" value="signed-dcr">
+              <span>Signed DCR (<code>cs_&lt;b64url&gt;.&lt;sig&gt;</code>)</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="identity-mode" value="cimd">
+              <span>Verified CIMD (<code>/cimd/valid-client.json</code>)</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="resource-select-wrap">
+          <label for="target-resource-select">RFC 8707 Target MCP Resource</label>
+          <select id="target-resource-select">
+            <option value="/mcp/docs" selected>/mcp/docs (Docs Knowledge MCP)</option>
+            <option value="/mcp/billing">/mcp/billing (Billing Ledger MCP)</option>
+            <option value="/mcp">/mcp (Default MCP Server)</option>
+          </select>
+        </div>
+
+        <div class="client-name-wrap">
+          <label for="dcr-client-name">DCR Client Name</label>
+          <input id="dcr-client-name" type="text" maxlength="64" value="MCP Lab Inspector" placeholder="Client display name">
+        </div>
+      </div>
+
+      <div class="session-telemetry" aria-live="polite">
+        <div class="telemetry-item">
+          <span class="telemetry-label">Session DO</span>
+          <code id="tel-session">—</code>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Active client_id</span>
+          <code id="tel-client-id">Not registered</code>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">PKCE S256 Challenge</span>
+          <code id="tel-pkce-challenge">Not generated</code>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Token Family &amp; Gen</span>
+          <code id="tel-family">None</code>
+        </div>
+      </div>
+
+      <div id="runner-feedback" class="inline-banner" role="status" aria-live="polite">
+        Select an identity mode and click "Run Full 6-Step Handshake" or execute Step 1 below.
+      </div>
+
+      <div class="steps-grid">
+        <article class="step-card" data-step="1">
+          <div class="step-card-head">
+            <span class="step-num">Step 1</span>
+            <span id="step-1-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <h3>Unauthenticated MCP Challenge</h3>
+          <p>Sends <code>POST /mcp/docs</code> without a Bearer header to trigger <code>401</code> + <code>WWW-Authenticate: Bearer resource_metadata="..."</code>.</p>
+          <button type="button" id="step-1-btn" class="secondary-btn step-btn">1. Probe MCP (Expect 401)</button>
+        </article>
+
+        <article class="step-card" data-step="2">
+          <div class="step-card-head">
+            <span class="step-num">Step 2</span>
+            <span id="step-2-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <h3>RFC 9728 + RFC 8414 Discovery</h3>
+          <p>Fetches <code>/.well-known/oauth-protected-resource/*</code> then <code>/.well-known/oauth-authorization-server</code> to verify <code>S256</code> and CIMD support.</p>
+          <button type="button" id="step-2-btn" class="secondary-btn step-btn">2. Discover Metadata</button>
+        </article>
+
+        <article class="step-card" data-step="3">
+          <div class="step-card-head">
+            <span class="step-num">Step 3</span>
+            <span id="step-3-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <h3>Client Identity (DCR or CIMD)</h3>
+          <p>Calls <code>POST /oauth/register</code> for stateless <code>c_</code>/<code>cs_</code> IDs, or fetches and verifies <code>/cimd/valid-client.json</code> against its HTTPS URL.</p>
+          <button type="button" id="step-3-btn" class="secondary-btn step-btn">3. Register / Verify Client</button>
+        </article>
+
+        <article class="step-card" data-step="4">
+          <div class="step-card-head">
+            <span class="step-num">Step 4</span>
+            <span id="step-4-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <h3>PKCE S256 &amp; Consent Code</h3>
+          <p>Computes browser WebCrypto <code>SHA-256</code> challenge, inspects <code>GET /oauth/authorize</code> (<code>frame-ancestors 'none'</code>), and submits approval for a single-use code.</p>
+          <button type="button" id="step-4-btn" class="secondary-btn step-btn">4. Authorize + Mint Code</button>
+        </article>
+
+        <article class="step-card" data-step="5">
+          <div class="step-card-head">
+            <span class="step-num">Step 5</span>
+            <span id="step-5-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <h3>Token Exchange + RFC 8707 Bind</h3>
+          <p>Posts <code>code</code>, <code>code_verifier</code>, and <code>resource</code> to <code>POST /oauth/token</code>; DO burns code and mints a resource-bound token family.</p>
+          <button type="button" id="step-5-btn" class="secondary-btn step-btn">5. Exchange Code for Tokens</button>
+        </article>
+
+        <article class="step-card" data-step="6">
+          <div class="step-card-head">
+            <span class="step-num">Step 6</span>
+            <span id="step-6-pill" class="pill pill-neutral">Idle</span>
+          </div>
+          <h3>Authorized MCP Tool Call</h3>
+          <p>Invokes MCP JSON-RPC <code>tools/call</code> on the bound resource with <code>Authorization: Bearer ...</code> and verifies <code>200 OK</code>.</p>
+          <button type="button" id="step-6-btn" class="secondary-btn step-btn">6. Call Protected MCP Tool</button>
+        </article>
+      </div>
+    </section>
+
+    <section id="red-team-attacks" class="attack-lab panel" aria-labelledby="attack-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="attack-heading">5 Executable Red-Team Attacks</h2>
+          <p class="panel-sub">Every button executes real HTTP requests against the Cloudflare Worker and <code>OAuthLedger</code> SQLite Durable Object. If no active token family exists yet, attacks bootstrap one first.</p>
+        </div>
+        <span id="attack-status-pill" class="pill pill-neutral">Ready</span>
+      </div>
+
+      <div class="attack-buttons-grid">
+        <button type="button" id="attack-1-btn" class="danger-btn attack-card-btn">
+          <span class="attack-btn-title">1. Refresh-Token Replay Kill-Switch</span>
+          <span class="attack-btn-sub">Rotate rt_1 -&gt; rt_2, replay spent rt_1 -&gt; DO revokes entire family -&gt; active at_2 fails with 401</span>
+        </button>
+
+        <button type="button" id="attack-2-btn" class="danger-btn attack-card-btn">
+          <span class="attack-btn-title">2. Bad-PKCE Verifier Auth-Code Burn</span>
+          <span class="attack-btn-sub">Submit wrong code_verifier (400), then retry with legitimate verifier -&gt; proves burn-before-check</span>
+        </button>
+
+        <button type="button" id="attack-3-btn" class="danger-btn attack-card-btn">
+          <span class="attack-btn-title">3. RFC 8707 Cross-Resource Replay</span>
+          <span class="attack-btn-sub">Replay /mcp/docs Bearer token against POST /mcp/billing -&gt; rejected 401 RFC8707_RESOURCE_MISMATCH</span>
+        </button>
+
+        <button type="button" id="attack-4-btn" class="danger-btn attack-card-btn">
+          <span class="attack-btn-title">4. Cross-Origin DNS Rebinding (403)</span>
+          <span class="attack-btn-sub">Opaque sandbox iframe sends real cross-origin POST (Origin: null) -&gt; Worker blocks 403 &amp; logs in DO</span>
+        </button>
+
+        <button type="button" id="attack-5-btn" class="danger-btn attack-card-btn">
+          <span class="attack-btn-title">5. Unsigned DCR Name Spoof vs. CIMD Lock</span>
+          <span class="attack-btn-sub">Forge unsigned c_ client_id offline vs. /cimd/spoofed-client.json rejection &amp; /cimd/valid-client.json lock</span>
+        </button>
+      </div>
+
+      <div class="attack-grid">
+        <div class="attack-pane">
+          <h3 class="sub-heading">Red-Team Execution Proof</h3>
+          <pre tabindex="0" class="code-view attack-pre"><code id="attack-output" data-lang="wire">Run any of the 5 red-team attacks above to inspect live fail-closed responses and SQLite Durable Object state transitions.</code></pre>
+        </div>
+        <div class="attack-pane">
+          <h3 class="sub-heading">Attack #4 Live Opaque-Origin Probe (&lt;iframe sandbox="allow-scripts" src="/probe/rebind-frame"&gt;)</h3>
+          <iframe id="rebind-probe-frame" class="sandbox-frame" sandbox="allow-scripts" src="/probe/rebind-frame" title="Opaque-origin DNS rebinding probe"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <section class="workbench-grid" aria-label="HTTP wire trace and SQLite Durable Object state">
+      <article class="panel" aria-labelledby="wire-heading">
+        <div class="panel-header">
+          <div>
+            <h2 id="wire-heading">Live HTTP Wire Trace</h2>
+            <p class="panel-sub">Click any recorded request to inspect exact headers, status codes, CSP, and JSON payloads.</p>
+          </div>
+          <div class="btn-group">
+            <span id="wire-count-pill" class="pill pill-neutral">0 exchanges</span>
+            <button type="button" id="clear-wire-btn" class="secondary-btn small-btn">Clear Trace</button>
+          </div>
+        </div>
+        <div id="wire-list" class="wire-list" role="region" aria-label="Recorded HTTP exchanges"></div>
+        <pre tabindex="0" class="code-view wire-pre"><code id="wire-detail" data-lang="wire">Wire trace details appear here as soon as you run a handshake step or attack.</code></pre>
+      </article>
+
+      <article class="panel" aria-labelledby="do-heading">
+        <div class="panel-header">
+          <div>
+            <h2 id="do-heading">OAuthLedger SQLite Durable Object</h2>
+            <p class="panel-sub">Live snapshot from <code>GET /api/ledger/state</code> (hashes only; raw tokens are never stored).</p>
+          </div>
+          <button type="button" id="refresh-ledger-btn" class="secondary-btn small-btn">Refresh Snapshot</button>
+        </div>
+
+        <div class="metric-strip" id="ledger-metrics">
+          <div class="metric-box"><span class="metric-label">Active Families</span><strong id="m-active-fam">0</strong></div>
+          <div class="metric-box"><span class="metric-label">Revoked Families</span><strong id="m-revoked-fam">0</strong></div>
+          <div class="metric-box"><span class="metric-label">Burned Codes</span><strong id="m-burned-codes">0</strong></div>
+          <div class="metric-box"><span class="metric-label">Revoked Tokens</span><strong id="m-revoked-tok">0</strong></div>
+        </div>
+
+        <h3 class="sub-heading">Token Families &amp; Refresh Generation State</h3>
+        <div class="table-wrap">
+          <table class="token-table">
+            <thead>
+              <tr>
+                <th scope="col">Family</th>
+                <th scope="col">Mode</th>
+                <th scope="col">Resource</th>
+                <th scope="col">Status / Reason</th>
+              </tr>
+            </thead>
+            <tbody id="families-tbody"></tbody>
+          </table>
+        </div>
+
+        <h3 class="sub-heading sub-spaced">Auth Code Burn Log (Burn-Before-Check)</h3>
+        <div class="table-wrap">
+          <table class="token-table">
+            <thead>
+              <tr>
+                <th scope="col">SHA-256 Prefix</th>
+                <th scope="col">Mode</th>
+                <th scope="col">Outcome</th>
+              </tr>
+            </thead>
+            <tbody id="codes-tbody"></tbody>
+          </table>
+        </div>
+
+        <h3 class="sub-heading sub-spaced">Recent Security Audit Events</h3>
+        <div class="table-wrap">
+          <table class="token-table">
+            <thead>
+              <tr>
+                <th scope="col">Event</th>
+                <th scope="col">HTTP</th>
+                <th scope="col">Detail</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <figure class="diagram-card" aria-labelledby="arch-title">
+      <div class="arch-head">
+        <span class="arch-kicker">Architecture</span>
+        <span id="arch-title" class="arch-heading">MCP OAuth 2.1 Discovery, Identity Verification, PKCE S256 &amp; SQLite Family Revocation</span>
+      </div>
+
+      <div class="arch-origin-zone">
+        <div class="arch-zone-label">Real Cloudflare Worker + SQLite Durable Object Protocol Topology</div>
+        <div class="arch-flow">
+          <section class="arch-node arch-node-client" aria-label="Browser MCP client and red-team probes">
+            <span class="arch-node-tag">Client + Red-Team</span>
+            <h3 class="arch-node-title">Browser Runner &amp; Opaque Probe</h3>
+            <code class="arch-code-pill">WebCrypto S256 PKCE + fetch()</code>
+            <ul class="arch-bullets">
+              <li>Generates 32-byte <code>code_verifier</code> and <code>SHA-256</code> base64url challenge locally</li>
+              <li>Switches between Unsigned DCR (<code>c_</code>), Signed DCR (<code>cs_</code>), and HTTPS CIMD URLs</li>
+              <li>Opaque <code>&lt;iframe sandbox="allow-scripts"&gt;</code> sends real <code>Origin: null</code> POST to test DNS-rebinding defense</li>
+            </ul>
+          </section>
+
+          <div class="arch-connector" aria-hidden="true">
+            <span class="arch-edge-label">HTTPS + Bearer</span>
+            <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+
+          <section class="arch-node arch-node-broker" aria-label="Cloudflare Worker OAuth 2.1 and MCP server">
+            <span class="arch-node-tag">Edge Gate</span>
+            <h3 class="arch-node-title">Worker OAuth 2.1 + MCP <code class="arch-inline-file">src/router.ts</code></h3>
+            <ol class="arch-steps">
+              <li><code>/.well-known/oauth-protected-resource/*</code> (RFC 9728) &amp; <code>/.well-known/oauth-authorization-server</code> (RFC 8414)</li>
+              <li><code>POST /oauth/register</code> (stateless DCR) &amp; <code>/cimd/*.json</code> URL-match verification</li>
+              <li><code>GET/POST /oauth/authorize</code> with <code>frame-ancestors 'none'</code> consent CSP</li>
+              <li><code>POST /mcp/*</code> validates <code>Origin</code>/<code>Host</code> (<code>403</code>) before Bearer + RFC 8707 audience check (<code>401</code>)</li>
+            </ol>
+            <p class="arch-footnote">Zero static registration table rows written for DCR; every token stored only as a SHA-256 digest.</p>
+          </section>
+
+          <div class="arch-connector" aria-hidden="true">
+            <span class="arch-edge-label">DO RPC</span>
+            <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+
+          <div class="arch-outcomes" aria-label="SQLite Durable Object ledger and fail-closed outcomes">
+            <section class="arch-node arch-node-allow" aria-label="SQLite Durable Object ledger">
+              <span class="arch-status arch-status-allow">SQLite DO</span>
+              <h3 class="arch-node-title"><code>OAuthLedger</code> Durable Object</h3>
+              <code class="arch-code-pill arch-code-allow">auth_codes · token_families · refresh_tokens · access_tokens</code>
+              <div class="arch-chip-row" aria-label="Ledger guarantees">
+                <span class="arch-chip">Burn-Before-Check</span>
+                <span class="arch-chip">S256 PKCE</span>
+                <span class="arch-chip">RFC 8707 aud</span>
+              </div>
+            </section>
+
+            <section class="arch-node arch-node-deny" aria-label="Fail-closed security gates">
+              <span class="arch-status arch-status-deny">400 / 401 / 403</span>
+              <h3 class="arch-node-title">Fail-Closed Revocation &amp; Gates</h3>
+              <code class="arch-code-pill arch-code-deny">REFRESH_TOKEN_REUSE_FAMILY_REVOKED</code>
+              <p class="arch-note">Spent refresh replay kills the entire token family; bad PKCE burns the code; cross-resource tokens fail with 401; foreign Origin/Host fails with 403.</p>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <figcaption>
+        Every OAuth 2.1 endpoint and MCP resource runs inside <code>src/worker.ts</code> backed by the <code>OAuthLedger</code> SQLite Durable Object. Plaintext authorization codes, access tokens, and refresh tokens are hashed with SHA-256 before persistence.
+      </figcaption>
+    </figure>
+
+    <section id="developer-code" class="dev-blueprint" aria-label="How this lab is set up">
+      <div class="blueprint-header">
+        <span class="blueprint-eyebrow">How This Is Set Up</span>
+        <h2>Unsigned Stateless DCR vs. Origin-Bound CIMD &amp; SQLite Family Revocation</h2>
+        <p class="blueprint-intro">Adapted from <code>ExtensibleWebApps/src/server/auth/mcp-oauth.ts</code> and extended with MCP <code>2025-11-25</code> Client ID Metadata Documents (CIMD), SQLite Durable Object family revocation, and DNS-rebinding <code>Origin</code>/<code>Host</code> enforcement.</p>
+        <div class="blueprint-files" aria-label="Implementation source files">
+          <span class="blueprint-files-label">Source files:</span>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/mcp-oauth-handshake-lab/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/mcp-oauth-handshake-lab/blob/main/src/router.ts" target="_blank" rel="noopener noreferrer">src/router.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/mcp-oauth-handshake-lab/blob/main/src/oauth-core.ts" target="_blank" rel="noopener noreferrer">src/oauth-core.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/mcp-oauth-handshake-lab/blob/main/src/oauth-ledger-store.ts" target="_blank" rel="noopener noreferrer">src/oauth-ledger-store.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/mcp-oauth-handshake-lab/blob/main/public/lib/pkce.js" target="_blank" rel="noopener noreferrer">public/lib/pkce.js</a>
+        </div>
+      </div>
+
+      <div class="blueprint-compare">
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-today">Unsigned stateless DCR (consent-name spoof risk)</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// Any caller can forge c_&lt;b64url&gt; offline without calling /oauth/register:
+const forged = "c_" + b64url(JSON.stringify({
+  n: "Trusted Enterprise Agent",
+  r: ["https://attacker.example/callback"]
+}));
+// Zero DB rows stored, but client_name is unverified on /oauth/authorize!</code></pre>
+        </div>
+
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-future">HTTPS CIMD + Burn-Before-Check + Family Kill-Switch</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// 1. CIMD enforces doc.client_id === fetched HTTPS URL:
+if (doc.client_id !== clientId) throw new Error("CIMD_METADATA_MISMATCH");
+
+// 2. Burn auth code in SQLite BEFORE verifying PKCE S256:
+sql.exec("UPDATE auth_codes SET consumed_at = ? WHERE code_hash = ?", now, hash);
+
+// 3. Spent refresh replay revokes entire token_families lineage:
+if (row.spent_at !== null) {
+  sql.exec("UPDATE access_tokens SET revoked_at = ? WHERE family_id = ?", now, fam);
+}</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      MCP OAuth 2.1 Handshake Lab · RFC 9728 · RFC 8414 · RFC 7591 · RFC 7636 · RFC 8707 · MCP 2025-11-25 CIMD
+    </div>
+  </footer>
+</body>
+</html>
